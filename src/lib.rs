@@ -268,19 +268,7 @@ fn validate_relative_input(raw: &str) -> Result<String> {
         ));
     }
     let normalized_sep = raw.replace('\\', "/");
-    if normalized_sep.starts_with('/') {
-        return Err(Error::new(
-            Status::InvalidArg,
-            format!("ERR_PATH_OUTSIDE_ROOT: absolute path rejected: {raw:?}"),
-        ));
-    }
     let candidate = Path::new(&normalized_sep);
-    if candidate.is_absolute() {
-        return Err(Error::new(
-            Status::InvalidArg,
-            format!("ERR_PATH_OUTSIDE_ROOT: absolute path rejected: {raw:?}"),
-        ));
-    }
     let mut parts = Vec::new();
     for component in candidate.components() {
         match component {
@@ -488,43 +476,25 @@ impl Task for ParseFilesTask {
             let rel = validate_relative_input(raw)?;
             let target = canon_root.join(&rel);
 
-            let symlink_meta = match fs::symlink_metadata(&target) {
-                Ok(meta) => meta,
-                Err(_) => {
-                    removed.push(rel);
-                    continue;
-                }
+            let Ok(resolved) = fs::canonicalize(&target) else {
+                // Missing file or broken symlink.
+                removed.push(rel);
+                continue;
             };
-
-            let resolved = match fs::canonicalize(&target) {
-                Ok(path) => path,
-                Err(_) => {
-                    // Broken symlink or vanished file.
-                    removed.push(rel);
-                    continue;
-                }
-            };
-
             if !resolved.starts_with(&canon_root) {
                 return Err(Error::new(
                     Status::InvalidArg,
                     format!("ERR_PATH_OUTSIDE_ROOT: resolved path escapes root: {raw:?}"),
                 ));
             }
-
-            if symlink_meta.is_dir() {
+            let Ok(meta) = fs::metadata(&resolved) else {
+                removed.push(rel);
+                continue;
+            };
+            if !meta.is_file() {
                 removed.push(rel);
                 continue;
             }
-
-            let meta = match fs::metadata(&resolved) {
-                Ok(m) if m.is_file() => m,
-                _ => {
-                    removed.push(rel);
-                    continue;
-                }
-            };
-
             match parse_single_file(&resolved, rel.clone(), &meta, &cfg) {
                 Some(stat) => files.push(stat),
                 None => removed.push(rel),

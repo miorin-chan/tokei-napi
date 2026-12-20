@@ -14,8 +14,9 @@ Node.js 与 Electron 应用若通过外部 `tokei` CLI 统计工作区代码量�
   通过 `AbortSignal` 桥接 `Arc<AtomicBool>` 随时中止扫描。
 - **扁平文件级统计**：输出每个文件的 `path`、`language`、`code`、`comments`、`blanks`、嵌入语言 `blobs`、
   `mtimeMs` 与 `sizeBytes`，不包含重复聚合树；口径汇总、目录建树与语义分面由上层决定。
-- **增量重解析与越界防护**：`parseFiles` 只重解析已知相对路径，缺失或不可识别文件归入 `removed`；任何绝对路径、
-  `..` 段或指向根目录之外的软链接均以 `ERR_PATH_OUTSIDE_ROOT` 拒绝。
+- **增量重解析与越界防护**：在对话持续改写少量文件的智能体宿主场景下，全量重扫会随仓库规模线性放大；
+  因此 `parseFiles` 是一等核心能力，仅按 `O(改动文件数)` 重解析受影响的相对路径，缺失或不可识别文件归入 `removed`；
+  任何绝对路径、`..` 段或指向根目录之外的软链接均以 `ERR_PATH_OUTSIDE_ROOT` 拒绝。
 - **边界**：不提供 AST/复杂度指标，不内置文件监听或跨次持久化缓存，不面向纯浏览器 WASM。
 
 ## 成功标准

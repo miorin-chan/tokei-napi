@@ -18,7 +18,7 @@
     "README.zh.md",
     "DESIGN.md",
     "LICENSE",
-    "NOTICE"
+    "THIRD-PARTY-NOTICES.md"
   ],
   "engines": {
     "node": "^22.18.0 || >=24.11.0"

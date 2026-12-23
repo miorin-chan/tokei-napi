@@ -24,30 +24,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: aarch64-apple-darwin
-            suffix: darwin-arm64
+          - name: macos
             os: macos-latest
-            test: true
-          - target: x86_64-apple-darwin
-            suffix: darwin-x64
-            os: macos-latest
-            test: false
-          - target: x86_64-pc-windows-msvc
-            suffix: win32-x64
+            targets: aarch64-apple-darwin x86_64-apple-darwin
+          - name: win32-x64
             os: windows-latest
-            test: true
-          - target: aarch64-pc-windows-msvc
-            suffix: win32-arm64
+            targets: x86_64-pc-windows-msvc
+          - name: win32-arm64
             os: windows-11-arm
-            test: true
-          - target: x86_64-unknown-linux-gnu
-            suffix: linux-x64-gnu
+            targets: aarch64-pc-windows-msvc
+          - name: linux-x64-gnu
             os: ubuntu-24.04
-            test: true
-          - target: aarch64-unknown-linux-gnu
-            suffix: linux-arm64-gnu
+            targets: x86_64-unknown-linux-gnu
+          - name: linux-arm64-gnu
             os: ubuntu-24.04-arm
-            test: true
+            targets: aarch64-unknown-linux-gnu
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -70,23 +61,23 @@ jobs:
           NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
           NPM_CONFIG_REPLACE_REGISTRY_HOST: always
 
-      - name: Add Rust target
-        run: rustup target add ${{ matrix.target }}
-
       - name: Build native addon
         env:
           MACOSX_DEPLOYMENT_TARGET: '11.0'
-        run: node scripts/build.mts --target ${{ matrix.target }}
+        run: |
+          for target in ${{ matrix.targets }}; do
+            rustup target add "$target"
+            node scripts/build.mts --target "$target"
+          done
 
       - name: Verify native build
-        if: ${{ matrix.test }}
         run: npm run check
 
-      - name: Upload native binary
+      - name: Upload native binaries
         uses: actions/upload-artifact@v7
         with:
-          name: native-${{ matrix.suffix }}
-          path: native/tokei-napi.${{ matrix.suffix }}.node
+          name: native-${{ matrix.name }}
+          path: native/*.node
           if-no-files-found: error
 
   publish:

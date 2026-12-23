@@ -7,7 +7,7 @@ import type { TestContext } from 'node:test'
 import { isNativeAvailable, nativeBinaryName, parseFiles, scanDirectory } from '../dist/index.js'
 
 function tempDir(t: TestContext): string {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'tokei-napi-test-')))
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'tokei-napi-test-')))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }

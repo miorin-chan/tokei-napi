@@ -9,6 +9,8 @@ const require = createRequire(import.meta.url)
 export interface ScanOptions {
   readonly includeHidden?: boolean
   readonly respectIgnore?: boolean
+  /** Whether ignore files in ancestor directories above `root` apply (defaults to `true`). */
+  readonly respectParents?: boolean
   readonly treatDocStringsAsComments?: boolean
   readonly exclude?: readonly string[]
   readonly maxFiles?: number

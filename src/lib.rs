@@ -49,6 +49,7 @@ impl CancellationToken {
 pub struct ScanOptions {
     pub include_hidden: Option<bool>,
     pub respect_ignore: Option<bool>,
+    pub respect_parents: Option<bool>,
     pub treat_doc_strings_as_comments: Option<bool>,
     pub exclude: Option<Vec<String>>,
     pub max_files: Option<u32>,
@@ -99,6 +100,7 @@ pub struct ParsedFileBatch {
 struct NormalizedOptions {
     include_hidden: bool,
     respect_ignore: bool,
+    respect_parents: bool,
     treat_doc_strings_as_comments: bool,
     exclude_names: Vec<String>,
     exclude_prefixes: Vec<String>,
@@ -133,9 +135,11 @@ impl NormalizedOptions {
             .map(|n| n as usize)
             .filter(|n| *n > 0)
             .unwrap_or(DEFAULT_MAX_FILES);
+        let respect_ignore = opt.respect_ignore.unwrap_or(true);
         Self {
             include_hidden: opt.include_hidden.unwrap_or(false),
-            respect_ignore: opt.respect_ignore.unwrap_or(true),
+            respect_ignore,
+            respect_parents: opt.respect_parents.unwrap_or(true),
             treat_doc_strings_as_comments: opt.treat_doc_strings_as_comments.unwrap_or(false),
             exclude_names,
             exclude_prefixes,
@@ -338,7 +342,7 @@ impl Task for ScanDirectoryTask {
             .git_global(opts.respect_ignore)
             .git_exclude(opts.respect_ignore)
             .ignore(opts.respect_ignore)
-            .parents(opts.respect_ignore)
+            .parents(opts.respect_ignore && opts.respect_parents)
             .add_custom_ignore_filename(".tokeignore")
             .follow_links(false)
             .filter_entry(move |entry| {

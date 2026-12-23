@@ -27,7 +27,7 @@ Node.js 与 Electron 应用若通过外部 `tokei` CLI 统计工作区代码量�
 | 场景 | 可观察结果 |
 | --- | --- |
 | 常规工作区扫描 | 返回遵循 `.gitignore`/`.ignore`/`.tokeignore` 且跳过 `.git` 的文件级记录与嵌入代码块 `blobs`。 |
-| 选项对照 | 关闭 `respectIgnore` 或开启 `includeHidden` 后，对应被忽略或隐藏文件纳入统计；`exclude` 按名称或路径前缀剔除。 |
+| 选项对照 | 关闭 `respectIgnore` 或开启 `includeHidden` 后，对应被忽略或隐藏文件纳入统计；关闭 `respectParents` 时仅遵循目标根自身及子目录忽略规则、不继承外层 `.gitignore`；`exclude` 按名称或路径前缀剔除。 |
 | 协作取消 | 传入已中止或在扫描中中止的 `AbortSignal` 后，Promise 以 `AbortError` 拒绝且不返回半截结果。 |
 | 增量与越界拒绝 | `parseFiles` 准确反映修改与删除；`../`、绝对路径及越界软链接均以 `ERR_PATH_OUTSIDE_ROOT` 拒绝；缺失或非目录根路径分别报 `ERR_ROOT_NOT_FOUND` / `ERR_NOT_DIRECTORY`。 |
 | 双运行时加载 | 同一份 `.node` 二进制在系统 Node 与 DSH Desktop Electron 中均通过完整测试集。 |

@@ -91,6 +91,31 @@ test('scanDirectory counts languages, blobs, respects ignore/hidden/exclude rule
   assert.ok(prefixExcluded.files.some(f => f.path === 'vendor/lib.js'))
 })
 
+test('scanDirectory respectParents: false isolates nested Git and Jujutsu repos from parent ignore files', async (t) => {
+  const outer = tempDir(t)
+  mkdirSync(join(outer, '.git'), { recursive: true })
+  writeFileSync(join(outer, '.gitignore'), 'nested/**\n')
+  writeFileSync(join(outer, '.ignore'), '*.js\n')
+  writeFileSync(join(outer, '.tokeignore'), '*.rb\n')
+
+  for (const [name, marker] of [['git-sub', '.git'], ['jj-sub', '.jj']] as const) {
+    const sub = join(outer, 'nested', name)
+    mkdirSync(join(sub, marker), { recursive: true })
+    mkdirSync(join(sub, 'src'), { recursive: true })
+    writeFileSync(join(sub, '.gitignore'), 'generated.ts\n')
+    writeFileSync(join(sub, 'src', 'app.ts'), 'export const ok = 1\n')
+    writeFileSync(join(sub, 'src', 'helper.js'), 'export const helper = 2\n')
+    writeFileSync(join(sub, 'src', 'script.rb'), 'puts 3\n')
+    writeFileSync(join(sub, 'generated.ts'), 'export const gen = 4\n')
+
+    const inherited = await scanDirectory(sub, { respectIgnore: true })
+    assert.deepEqual(inherited.files.map(f => f.path), ['src/app.ts'])
+
+    const isolated = await scanDirectory(sub, { respectIgnore: true, respectParents: false })
+    assert.deepEqual(isolated.files.map(f => f.path), ['src/app.ts', 'src/helper.js', 'src/script.rb'])
+  }
+})
+
 test('scanDirectory rejects missing or non-directory roots and respects maxFiles', async (t) => {
   const root = tempDir(t)
   const missing = join(root, 'does-not-exist')

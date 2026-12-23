@@ -1,15 +1,41 @@
 import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { nativeBinaryName } from '../ts/index.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CHECK = process.argv.includes('--check')
+const SKIP_NATIVE = process.argv.includes('--skip-native')
+const targetIdx = process.argv.indexOf('--target')
+const TARGET = targetIdx === -1 ? undefined : process.argv[targetIdx + 1]
+if (targetIdx !== -1 && (!TARGET || TARGET.startsWith('-'))) {
+  console.error('--target requires a Rust target triple')
+  process.exit(1)
+}
 
-function dylibName(): string {
-  if (process.platform === 'darwin') return 'libtokei_napi.dylib'
-  if (process.platform === 'win32') return 'tokei_napi.dll'
+const TARGET_SUFFIX: Readonly<Record<string, string>> = {
+  'aarch64-apple-darwin': 'darwin-arm64',
+  'x86_64-apple-darwin': 'darwin-x64',
+  'x86_64-pc-windows-msvc': 'win32-x64',
+  'aarch64-pc-windows-msvc': 'win32-arm64',
+  'x86_64-unknown-linux-gnu': 'linux-x64-gnu',
+  'aarch64-unknown-linux-gnu': 'linux-arm64-gnu',
+}
+
+function dylibName(target?: string): string {
+  if (target ? target.includes('apple-darwin') : process.platform === 'darwin') return 'libtokei_napi.dylib'
+  if (target ? target.includes('windows') : process.platform === 'win32') return 'tokei_napi.dll'
   return 'libtokei_napi.so'
+}
+
+const binaryName = TARGET === undefined
+  ? nativeBinaryName()
+  : (TARGET_SUFFIX[TARGET] ? `tokei-napi.${TARGET_SUFFIX[TARGET]}.node` : undefined)
+if (binaryName === undefined) {
+  console.error(`unsupported --target: ${TARGET}`)
+  process.exit(1)
 }
 
 function newestMtime(paths: readonly string[]): number {
@@ -30,8 +56,10 @@ function newestMtime(paths: readonly string[]): number {
 }
 
 const nativeDir = resolve(ROOT, 'native')
-const nativeOut = resolve(nativeDir, `tokei-napi.${process.platform}-${process.arch}.node`)
-const cargoOut = resolve(ROOT, 'target', 'release', dylibName())
+const nativeOut = resolve(nativeDir, binaryName)
+const cargoOut = TARGET !== undefined
+  ? resolve(ROOT, 'target', TARGET, 'release', dylibName(TARGET))
+  : resolve(ROOT, 'target', 'release', dylibName())
 const rustSources = [
   resolve(ROOT, 'Cargo.toml'),
   resolve(ROOT, 'Cargo.lock'),
@@ -48,11 +76,13 @@ const distDts = resolve(ROOT, 'dist', 'index.d.ts')
 
 if (CHECK) {
   let stale = false
-  if (!existsSync(nativeOut) || statSync(nativeOut).mtimeMs < newestMtime(rustSources)) {
-    console.error(`${nativeOut} is missing or stale; run \`npm run build\`.`)
-    stale = true
-  } else {
-    console.log(`native addon is up to date (${nativeOut}).`)
+  if (!SKIP_NATIVE) {
+    if (!existsSync(nativeOut) || statSync(nativeOut).mtimeMs < newestMtime(rustSources)) {
+      console.error(`${nativeOut} is missing or stale; run \`npm run build\`.`)
+      stale = true
+    } else {
+      console.log(`native addon is up to date (${nativeOut}).`)
+    }
   }
   if (
     !existsSync(distJs)
@@ -68,27 +98,28 @@ if (CHECK) {
   process.exit(0)
 }
 
-const needCargo = !existsSync(nativeOut) || statSync(nativeOut).mtimeMs < newestMtime(rustSources)
-if (needCargo) {
-  const cargo = spawnSync('cargo', ['build', '--release', '--manifest-path', resolve(ROOT, 'Cargo.toml')], {
-    cwd: ROOT,
-    stdio: 'inherit',
-  })
-  if (cargo.error !== undefined) throw cargo.error
-  if (cargo.status !== 0) process.exit(cargo.status ?? 1)
-  if (!existsSync(cargoOut)) {
-    console.error(`expected compiled library at ${cargoOut}`)
-    process.exit(1)
+if (!SKIP_NATIVE) {
+  const needCargo = !existsSync(nativeOut) || statSync(nativeOut).mtimeMs < newestMtime(rustSources)
+  if (needCargo) {
+    const cargoArgs = ['build', '--release', '--manifest-path', resolve(ROOT, 'Cargo.toml')]
+    if (TARGET !== undefined) cargoArgs.push('--target', TARGET)
+    const cargo = spawnSync('cargo', cargoArgs, { cwd: ROOT, stdio: 'inherit' })
+    if (cargo.error !== undefined) throw cargo.error
+    if (cargo.status !== 0) process.exit(cargo.status ?? 1)
+    if (!existsSync(cargoOut)) {
+      console.error(`expected compiled library at ${cargoOut}`)
+      process.exit(1)
+    }
+    mkdirSync(nativeDir, { recursive: true })
+    copyFileSync(cargoOut, nativeOut)
+    console.log(`wrote ${nativeOut}`)
+  } else {
+    console.log(`native addon is already fresh (${nativeOut})`)
   }
-  mkdirSync(nativeDir, { recursive: true })
-  copyFileSync(cargoOut, nativeOut)
-  console.log(`wrote ${nativeOut}`)
-} else {
-  console.log(`native addon is already fresh (${nativeOut})`)
 }
 
-const tscBin = resolve(ROOT, 'node_modules', '.bin', process.platform === 'win32' ? 'tsc.cmd' : 'tsc')
-const tsc = spawnSync(tscBin, ['-p', resolve(ROOT, 'tsconfig.build.json')], {
+const tscEntry = createRequire(import.meta.url).resolve('typescript/bin/tsc')
+const tsc = spawnSync(process.execPath, [tscEntry, '-p', resolve(ROOT, 'tsconfig.build.json')], {
   cwd: ROOT,
   stdio: 'inherit',
 })

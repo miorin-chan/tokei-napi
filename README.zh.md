@@ -8,7 +8,8 @@
 ## 接口
 
 - `isNativeAvailable()`：检查当前平台的 `.node` 原生模块是否存在且可加载。
-- `nativeBinaryName()`：返回 `tokei-napi.<platform>-<arch>.node`。
+- `nativeBinaryName()`：macOS/Windows 返回 `tokei-napi.<platform>-<arch>.node`，
+  Linux 返回 `tokei-napi.linux-<arch>-<gnu|musl>.node`。
 - `scanDirectory(root, options?)`：在 Node-API 线程池组合 `ignore::WalkBuilder` 与单文件 `LanguageType::parse`，
   支持 `AbortSignal` 取消，返回扁平文件级统计与嵌入代码块 `blobs`。
 - `parseFiles(root, relativePaths, options?)`：按相对路径增量重解析；缺失或不可识别文件归入 `removed`，

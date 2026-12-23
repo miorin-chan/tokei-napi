@@ -1,0 +1,196 @@
+name: publish
+
+on:
+  push:
+    branches: ['main']
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      dist-tag:
+        description: Optional npm dist-tag override
+        required: false
+        type: string
+        default: ''
+
+concurrency:
+  group: publish-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            suffix: darwin-arm64
+            os: macos-latest
+            test: true
+          - target: x86_64-apple-darwin
+            suffix: darwin-x64
+            os: macos-latest
+            test: false
+          - target: x86_64-pc-windows-msvc
+            suffix: win32-x64
+            os: windows-latest
+            test: true
+          - target: aarch64-pc-windows-msvc
+            suffix: win32-arm64
+            os: windows-11-arm
+            test: true
+          - target: x86_64-unknown-linux-gnu
+            suffix: linux-x64-gnu
+            os: ubuntu-24.04
+            test: true
+          - target: aarch64-unknown-linux-gnu
+            suffix: linux-arm64-gnu
+            os: ubuntu-24.04-arm
+            test: true
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: '11'
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+        env:
+          NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
+          NPM_CONFIG_REPLACE_REGISTRY_HOST: always
+
+      - name: Add Rust target
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Build native addon
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
+        run: node scripts/build.mts --target ${{ matrix.target }}
+
+      - name: Verify native build
+        if: ${{ matrix.test }}
+        run: npm run check
+
+      - name: Upload native binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-${{ matrix.suffix }}
+          path: native/tokei-napi.${{ matrix.suffix }}.node
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: '11'
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+        env:
+          NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
+          NPM_CONFIG_REPLACE_REGISTRY_HOST: always
+
+      - name: Download native binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: native-*
+          path: native
+          merge-multiple: true
+
+      - name: Build TypeScript and verify assembled package
+        run: |
+          node scripts/build.mts --skip-native
+          npm run typecheck
+          node --test test/*.test.mts
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            if (pkg.private === true) {
+              console.error("::error::package.json has private: true");
+              process.exit(1);
+            }
+            if (typeof pkg.name !== "string" || !pkg.name.startsWith("@miorin/")) {
+              console.error("::error::package.json name must be scoped under @miorin/");
+              process.exit(1);
+            }
+            const ref = process.env.GITHUB_REF_NAME || "";
+            if (process.env.GITHUB_REF_TYPE === "tag" && ref.startsWith("v") && ref !== "v" + pkg.version) {
+              console.error(`::error::tag ${ref} does not match package.json v${pkg.version}`);
+              process.exit(1);
+            }
+            const expected = [
+              "tokei-napi.darwin-arm64.node",
+              "tokei-napi.darwin-x64.node",
+              "tokei-napi.win32-x64.node",
+              "tokei-napi.win32-arm64.node",
+              "tokei-napi.linux-x64-gnu.node",
+              "tokei-napi.linux-arm64-gnu.node",
+            ];
+            for (const file of expected) {
+              const stat = fs.statSync("native/" + file);
+              if (stat.size === 0) {
+                console.error(`::error::native/${file} is empty`);
+                process.exit(1);
+              }
+            }
+          '
+
+      - name: Publish to npm
+        env:
+          INPUT_DIST_TAG: ${{ inputs.dist-tag }}
+        run: |
+          name="$(node -p "require('./package.json').name")"
+          version="$(node -p "require('./package.json').version")"
+          if npm view "${name}@${version}" version >/dev/null 2>&1; then
+            echo "${name}@${version} already exists on npm; skipping publish"
+            exit 0
+          fi
+          flags=(--ignore-scripts --provenance --access public)
+          if [ -n "$INPUT_DIST_TAG" ]; then
+            flags+=(--tag "$INPUT_DIST_TAG")
+          elif [[ "$GITHUB_REF_NAME" == v*-* ]]; then
+            flags+=(--tag next)
+          fi
+          npm publish "${flags[@]}"
+
+      - name: Create GitHub Release and attach tarball
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            flags=(--verify-tag --generate-notes)
+            if [[ "$GITHUB_REF_NAME" == v*-* ]]; then
+              flags+=(--prerelease)
+            fi
+            gh release create "$GITHUB_REF_NAME" "${flags[@]}"
+          fi
+          mkdir -p release
+          npm pack --ignore-scripts --pack-destination release
+          gh release upload "$GITHUB_REF_NAME" release/*.tgz --clobber

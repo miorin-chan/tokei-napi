@@ -8,7 +8,8 @@ cancellable workspace code-volume scans and incremental file parsing in Node.js 
 ## API
 
 - `isNativeAvailable()`: checks whether the platform `.node` addon is built and loadable.
-- `nativeBinaryName()`: returns `tokei-napi.<platform>-<arch>.node`.
+- `nativeBinaryName()`: returns `tokei-napi.<platform>-<arch>.node` on macOS/Windows,
+  or `tokei-napi.linux-<arch>-<gnu|musl>.node` on Linux.
 - `scanDirectory(root, options?)`: runs `ignore::WalkBuilder` + `tokei::LanguageType::parse`
   on the Node-API worker pool with `AbortSignal` cancellation, returning flat per-file stats and embedded `blobs`.
 - `parseFiles(root, relativePaths, options?)`: incrementally reparses relative paths while rejecting escapes

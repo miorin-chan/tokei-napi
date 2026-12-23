@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -73,8 +73,25 @@ interface NativeBinding {
   ): Promise<ParsedFileBatch>
 }
 
+function detectLinuxLibc(): 'gnu' | 'musl' {
+  const report = process.report?.getReport?.() as {
+    readonly header?: { readonly glibcVersionRuntime?: string }
+  } | undefined
+  if (report?.header?.glibcVersionRuntime) return 'gnu'
+  try {
+    return readFileSync('/usr/bin/ldd', 'utf8').includes('musl') ? 'musl' : 'gnu'
+  } catch {
+    return 'musl'
+  }
+}
+
+function platformSuffix(): string {
+  const base = `${process.platform}-${process.arch}`
+  return process.platform === 'linux' ? `${base}-${detectLinuxLibc()}` : base
+}
+
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const BINARY_NAME = `tokei-napi.${process.platform}-${process.arch}.node`
+const BINARY_NAME = `tokei-napi.${platformSuffix()}.node`
 const BINARY_PATH = resolve(PACKAGE_ROOT, 'native', BINARY_NAME)
 
 let cachedBinding: NativeBinding | undefined

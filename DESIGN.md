@@ -18,6 +18,9 @@ Node.js 与 Electron 应用若通过外部 `tokei` CLI 统计工作区代码量�
   因此 `parseFiles` 是一等核心能力，仅按 `O(改动文件数)` 重解析受影响的相对路径，缺失或不可识别文件归入 `removed`；
   任何绝对路径、`..` 段或指向根目录之外的软链接均以 `ERR_PATH_OUTSIDE_ROOT` 拒绝。
 - **边界**：不提供 AST/复杂度指标，不内置文件监听或跨次持久化缓存，不面向纯浏览器 WASM。
+- **跨平台分发**：通过 GitHub Actions 矩阵预编译并单包分发 macOS（`darwin-arm64`、`darwin-x64`）、
+  Windows（`win32-x64`、`win32-arm64`）与 Linux glibc（`linux-x64-gnu`、`linux-arm64-gnu`）六份 `.node`，
+  零安装脚本即可在三大平台开箱使用；Windows 返回的根目录剥离 `\\?\` 扩展前缀，Linux 按运行期 libc 区分 `gnu`/`musl`。
 
 ## 成功标准
 

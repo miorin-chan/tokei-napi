@@ -37,7 +37,12 @@ function seedFixture(root: string): void {
 }
 
 test('native addon is loadable for current platform and arch', () => {
-  assert.equal(nativeBinaryName(), `tokei-napi.${process.platform}-${process.arch}.node`)
+  const prefix = `tokei-napi.${process.platform}-${process.arch}`
+  assert.ok(
+    process.platform === 'linux'
+      ? nativeBinaryName() === `${prefix}-gnu.node` || nativeBinaryName() === `${prefix}-musl.node`
+      : nativeBinaryName() === `${prefix}.node`,
+  )
   assert.equal(isNativeAvailable(), true)
 })
 
@@ -132,7 +137,14 @@ test('parseFiles updates changed files, marks deletions removed, and rejects esc
   const outsideFile = join(outside, 'secret.ts')
   writeFileSync(outsideFile, 'export const secret = 42\n')
   const escapeLink = join(root, 'escape-link.ts')
-  symlinkSync(outsideFile, escapeLink)
+  let symlinkCreated = false
+  try {
+    symlinkSync(outsideFile, escapeLink)
+    symlinkCreated = true
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (process.platform !== 'win32' || (code !== 'EPERM' && code !== 'EACCES')) throw err
+  }
 
   writeFileSync(join(root, 'src', 'index.ts'), 'export const a = 1\nexport const b = 2\n')
   writeFileSync(join(root, 'src', 'added.ts'), 'export const c = 3\n')
@@ -150,6 +162,8 @@ test('parseFiles updates changed files, marks deletions removed, and rejects esc
 
   await assert.rejects(() => parseFiles(root, ['../outside.ts']), /ERR_PATH_OUTSIDE_ROOT/)
   await assert.rejects(() => parseFiles(root, ['/etc/passwd']), /ERR_PATH_OUTSIDE_ROOT/)
-  await assert.rejects(() => parseFiles(root, ['escape-link.ts']), /ERR_PATH_OUTSIDE_ROOT/)
+  if (symlinkCreated) {
+    await assert.rejects(() => parseFiles(root, ['escape-link.ts']), /ERR_PATH_OUTSIDE_ROOT/)
+  }
   await assert.rejects(() => parseFiles(root, ['']), /ERR_PATH_OUTSIDE_ROOT/)
 })

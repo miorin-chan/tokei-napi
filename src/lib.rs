@@ -187,6 +187,17 @@ fn normalize_relative_display(path: &Path) -> String {
     parts.join("/")
 }
 
+fn display_root(path: &Path) -> String {
+    let s = path.to_string_lossy();
+    #[cfg(windows)]
+    if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{unc}");
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        return rest.to_string();
+    }
+    s.into_owned()
+}
+
 fn validate_and_canonicalize_root(root: &str) -> Result<PathBuf> {
     if root.is_empty() || root.contains('\0') {
         return Err(Error::new(
@@ -442,7 +453,7 @@ impl Task for ScanDirectoryTask {
         files.sort_by(|a, b| a.path.cmp(&b.path));
 
         Ok(WorkspaceScanResult {
-            root: canon_root.to_string_lossy().into_owned(),
+            root: display_root(&canon_root),
             files,
             duration_ms: start.elapsed().as_secs_f64() * 1000.0,
             truncated: truncated.load(Ordering::Relaxed),
@@ -474,7 +485,10 @@ impl Task for ParseFilesTask {
 
         for raw in &self.relative_paths {
             let rel = validate_relative_input(raw)?;
-            let target = canon_root.join(&rel);
+            let target = rel.split('/').fold(canon_root.clone(), |mut acc, seg| {
+                acc.push(seg);
+                acc
+            });
 
             let Ok(resolved) = fs::canonicalize(&target) else {
                 // Missing file or broken symlink.

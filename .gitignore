@@ -3,3 +3,7 @@ target/
 dist/
 native/*.node
 .DS_Store
+
+# Uncommitted local instruction overrides
+/AGENTS.local.md
+/CLAUDE.local.md

@@ -1,7 +1,7 @@
 use ignore::{WalkBuilder, WalkState};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -484,8 +484,8 @@ impl Task for ParseFilesTask {
     fn compute(&mut self) -> Result<Self::Output> {
         let canon_root = validate_and_canonicalize_root(&self.root)?;
         let cfg = self.options.tokei_config();
-        let mut files = Vec::new();
-        let mut removed = Vec::new();
+        let mut files_by_path: BTreeMap<String, FileCodeStat> = BTreeMap::new();
+        let mut removed_set: BTreeSet<String> = BTreeSet::new();
 
         for raw in &self.relative_paths {
             let rel = validate_relative_input(raw)?;
@@ -496,28 +496,55 @@ impl Task for ParseFilesTask {
 
             let Ok(resolved) = fs::canonicalize(&target) else {
                 // Missing file or broken symlink.
-                removed.push(rel);
+                removed_set.insert(rel);
                 continue;
             };
-            if !resolved.starts_with(&canon_root) {
+            let Ok(stripped) = resolved.strip_prefix(&canon_root) else {
                 return Err(Error::new(
                     Status::InvalidArg,
                     format!("ERR_PATH_OUTSIDE_ROOT: resolved path escapes root: {raw:?}"),
                 ));
+            };
+            let canon_rel = normalize_relative_display(stripped);
+            if canon_rel.is_empty() {
+                removed_set.insert(rel);
+                continue;
             }
             let Ok(meta) = fs::metadata(&resolved) else {
-                removed.push(rel);
+                if canon_rel != rel {
+                    removed_set.insert(canon_rel);
+                }
+                removed_set.insert(rel);
                 continue;
             };
             if !meta.is_file() {
-                removed.push(rel);
+                if canon_rel != rel {
+                    removed_set.insert(canon_rel);
+                }
+                removed_set.insert(rel);
                 continue;
             }
-            match parse_single_file(&resolved, rel.clone(), &meta, &cfg) {
-                Some(stat) => files.push(stat),
-                None => removed.push(rel),
+            match parse_single_file(&resolved, canon_rel.clone(), &meta, &cfg) {
+                Some(stat) => {
+                    if canon_rel != rel {
+                        removed_set.insert(rel);
+                    }
+                    files_by_path.insert(canon_rel, stat);
+                }
+                None => {
+                    if canon_rel != rel {
+                        removed_set.insert(canon_rel);
+                    }
+                    removed_set.insert(rel);
+                }
             }
         }
+
+        for present in files_by_path.keys() {
+            removed_set.remove(present);
+        }
+        let files = files_by_path.into_values().collect();
+        let removed = removed_set.into_iter().collect();
 
         Ok(ParsedFileBatch { files, removed })
     }

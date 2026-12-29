@@ -22,6 +22,8 @@ const TARGET_SUFFIX: Readonly<Record<string, string>> = {
   'aarch64-pc-windows-msvc': 'win32-arm64',
   'x86_64-unknown-linux-gnu': 'linux-x64-gnu',
   'aarch64-unknown-linux-gnu': 'linux-arm64-gnu',
+  'x86_64-unknown-linux-musl': 'linux-x64-musl',
+  'aarch64-unknown-linux-musl': 'linux-arm64-musl',
 }
 
 function dylibName(target?: string): string {
@@ -61,6 +63,7 @@ const cargoOut = TARGET !== undefined
   ? resolve(ROOT, 'target', TARGET, 'release', dylibName(TARGET))
   : resolve(ROOT, 'target', 'release', dylibName())
 const rustSources = [
+  resolve(ROOT, '.cargo'),
   resolve(ROOT, 'Cargo.toml'),
   resolve(ROOT, 'Cargo.lock'),
   resolve(ROOT, 'build.rs'),
@@ -103,7 +106,11 @@ if (!SKIP_NATIVE) {
   if (needCargo) {
     const cargoArgs = ['build', '--release', '--manifest-path', resolve(ROOT, 'Cargo.toml')]
     if (TARGET !== undefined) cargoArgs.push('--target', TARGET)
-    const cargo = spawnSync('cargo', cargoArgs, { cwd: ROOT, stdio: 'inherit' })
+    const isDarwinTarget = TARGET ? TARGET.includes('apple-darwin') : process.platform === 'darwin'
+    const cargoEnv = isDarwinTarget
+      ? { ...process.env, MACOSX_DEPLOYMENT_TARGET: process.env.MACOSX_DEPLOYMENT_TARGET || '11.0' }
+      : process.env
+    const cargo = spawnSync('cargo', cargoArgs, { cwd: ROOT, env: cargoEnv, stdio: 'inherit' })
     if (cargo.error !== undefined) throw cargo.error
     if (cargo.status !== 0) process.exit(cargo.status ?? 1)
     if (!existsSync(cargoOut)) {
@@ -112,6 +119,11 @@ if (!SKIP_NATIVE) {
     }
     mkdirSync(nativeDir, { recursive: true })
     copyFileSync(cargoOut, nativeOut)
+    if (process.platform === 'darwin' && isDarwinTarget) {
+      const sign = spawnSync('codesign', ['--force', '--sign', '-', nativeOut], { stdio: 'inherit' })
+      if (sign.error !== undefined) throw sign.error
+      if (sign.status !== 0) process.exit(sign.status ?? 1)
+    }
     console.log(`wrote ${nativeOut}`)
   } else {
     console.log(`native addon is already fresh (${nativeOut})`)

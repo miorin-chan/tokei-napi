@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { isNativeAvailable, nativeBinaryName, parseFiles, scanDirectory } from '../dist/index.js'
+import { detectLinuxLibc, isNativeAvailable, nativeBinaryName, parseFiles, scanDirectory } from '../dist/index.js'
 
 function tempDir(t: TestContext): string {
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'tokei-napi-test-')))
@@ -44,6 +44,83 @@ test('native addon is loadable for current platform and arch', () => {
       : nativeBinaryName() === `${prefix}.node`,
   )
   assert.equal(isNativeAvailable(), true)
+})
+
+test('detectLinuxLibc classifies glibc, musl, NixOS/distroless, and minimal musl environments', () => {
+  const enoent = () => {
+    const err = new Error('ENOENT') as NodeJS.ErrnoException
+    err.code = 'ENOENT'
+    throw err
+  }
+
+  assert.equal(
+    detectLinuxLibc({
+      getReport: () => ({ header: { glibcVersionRuntime: '2.39' } }),
+      readText: enoent,
+      fileExists: () => false,
+    }),
+    'gnu',
+  )
+  assert.equal(
+    detectLinuxLibc({
+      getReport: () => JSON.stringify({ header: { glibcVersionRuntime: '2.28' } }),
+      readText: enoent,
+      fileExists: () => false,
+    }),
+    'gnu',
+  )
+  assert.equal(
+    detectLinuxLibc({
+      getReport: () => ({ sharedObjects: ['/lib/ld-musl-x86_64.so.1'] }),
+      readText: enoent,
+      fileExists: () => false,
+    }),
+    'musl',
+  )
+  assert.equal(
+    detectLinuxLibc({
+      getReport: () => ({ sharedObjects: ['/nix/store/abc-glibc-2.40/lib/libc.so.6'] }),
+      readText: enoent,
+      fileExists: () => false,
+    }),
+    'gnu',
+  )
+  assert.equal(
+    detectLinuxLibc({
+      getReport: () => { throw new Error('disabled') },
+      readText: () => 'musl libc (x86_64)',
+      fileExists: () => false,
+    }),
+    'musl',
+  )
+  assert.equal(
+    detectLinuxLibc({
+      getReport: () => { throw new Error('disabled') },
+      readText: () => 'ldd (GNU libc) 2.28',
+      fileExists: () => true,
+    }),
+    'gnu',
+  )
+  // NixOS / distroless without /usr/bin/ldd or /lib/ld-musl-*.so.1 defaults to gnu.
+  assert.equal(
+    detectLinuxLibc({
+      arch: 'x64',
+      getReport: () => undefined,
+      readText: enoent,
+      fileExists: () => false,
+    }),
+    'gnu',
+  )
+  // Minimal musl container without /usr/bin/ldd falls back to /lib/ld-musl-<arch>.so.1.
+  assert.equal(
+    detectLinuxLibc({
+      arch: 'arm64',
+      getReport: () => undefined,
+      readText: enoent,
+      fileExists: path => path === '/lib/ld-musl-aarch64.so.1',
+    }),
+    'musl',
+  )
 })
 
 test('scanDirectory counts languages, blobs, respects ignore/hidden/exclude rules', async (t) => {
@@ -184,6 +261,20 @@ test('parseFiles updates changed files, marks deletions removed, and rejects esc
     ],
   )
   assert.deepEqual([...batch.removed].sort(), ['blob.unknownext', 'vendor/lib.js'])
+
+  const normalizedBatch = await parseFiles(root, ['src\\index.ts', 'src/index.ts', './src/index.ts'])
+  assert.deepEqual(normalizedBatch.files.map(f => f.path), ['src/index.ts'])
+  assert.deepEqual(normalizedBatch.removed, [])
+
+  const caseInsensitiveFs = existsSync(join(root, 'SRC', 'index.ts'))
+  const casedBatch = await parseFiles(root, ['SRC/index.ts'])
+  if (caseInsensitiveFs) {
+    assert.deepEqual(casedBatch.files.map(f => f.path), ['src/index.ts'])
+    assert.deepEqual(casedBatch.removed, ['SRC/index.ts'])
+  } else {
+    assert.deepEqual(casedBatch.files, [])
+    assert.deepEqual(casedBatch.removed, ['SRC/index.ts'])
+  }
 
   await assert.rejects(() => parseFiles(root, ['../outside.ts']), /ERR_PATH_OUTSIDE_ROOT/)
   await assert.rejects(() => parseFiles(root, ['/etc/passwd']), /ERR_PATH_OUTSIDE_ROOT/)

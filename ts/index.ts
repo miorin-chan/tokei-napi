@@ -75,16 +75,66 @@ interface NativeBinding {
   ): Promise<ParsedFileBatch>
 }
 
-function detectLinuxLibc(): 'gnu' | 'musl' {
-  const report = process.report?.getReport?.() as {
-    readonly header?: { readonly glibcVersionRuntime?: string }
-  } | undefined
-  if (report?.header?.glibcVersionRuntime) return 'gnu'
+/** @internal Probe overrides for unit-testing Linux libc classification. */
+export interface LinuxLibcProbes {
+  readonly arch?: string
+  readonly getReport?: () => unknown
+  readonly readText?: (path: string) => string
+  readonly fileExists?: (path: string) => boolean
+}
+
+const MUSL_DYNAMIC_LINKER_BY_ARCH: Readonly<Record<string, string>> = {
+  x64: '/lib/ld-musl-x86_64.so.1',
+  arm64: '/lib/ld-musl-aarch64.so.1',
+  arm: '/lib/ld-musl-armhf.so.1',
+  riscv64: '/lib/ld-musl-riscv64.so.1',
+  s390x: '/lib/ld-musl-s390x.so.1',
+  ppc64: '/lib/ld-musl-powerpc64le.so.1',
+}
+
+/** @internal Classify whether a Linux runtime uses glibc (`gnu`) or `musl`. */
+export function detectLinuxLibc(probes: LinuxLibcProbes = {}): 'gnu' | 'musl' {
+  const getReport = probes.getReport ?? (() => process.report?.getReport?.())
+  const readText = probes.readText ?? ((path: string) => readFileSync(path, 'utf8'))
+  const fileExists = probes.fileExists ?? existsSync
+  const arch = probes.arch ?? process.arch
+
   try {
-    return readFileSync('/usr/bin/ldd', 'utf8').includes('musl') ? 'musl' : 'gnu'
+    const raw = getReport()
+    const report = (typeof raw === 'string' ? JSON.parse(raw) : raw) as {
+      readonly header?: { readonly glibcVersionRuntime?: unknown }
+      readonly sharedObjects?: readonly unknown[]
+    } | undefined
+    if (typeof report?.header?.glibcVersionRuntime === 'string' && report.header.glibcVersionRuntime.length > 0) {
+      return 'gnu'
+    }
+    if (Array.isArray(report?.sharedObjects)) {
+      const objects = report.sharedObjects.filter((entry): entry is string => typeof entry === 'string')
+      if (objects.some(entry => /ld-musl-|libc\.musl-/i.test(entry))) return 'musl'
+      if (objects.some(entry => /libc\.so\.6|ld-linux/.test(entry))) return 'gnu'
+    }
   } catch {
-    return 'musl'
+    // Fall through when process.report is unavailable or disabled.
   }
+
+  try {
+    const ldd = readText('/usr/bin/ldd')
+    if (ldd.includes('musl')) return 'musl'
+    if (/GNU (?:C Library|libc)|GLIBC|Free Software Foundation/i.test(ldd)) return 'gnu'
+  } catch {
+    // /usr/bin/ldd is absent on NixOS, distroless images, and minimal containers.
+  }
+
+  const muslLinker = MUSL_DYNAMIC_LINKER_BY_ARCH[arch]
+  if (muslLinker !== undefined) {
+    try {
+      if (fileExists(muslLinker)) return 'musl'
+    } catch {
+      // Ignore inaccessible /lib probe.
+    }
+  }
+
+  return 'gnu'
 }
 
 function platformSuffix(): string {

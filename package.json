@@ -1,6 +1,6 @@
 {
   "name": "@miorin/tokei-napi",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "description": "Node-API binding over the tokei Rust crate for cancellable workspace code-volume scans and incremental file parsing.",
   "type": "module",

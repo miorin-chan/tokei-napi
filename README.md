@@ -15,6 +15,17 @@ cancellable workspace code-volume scans and incremental file parsing in Node.js 
 - `parseFiles(root, relativePaths, options?)`: incrementally reparses relative paths while rejecting escapes
   and symlinks outside `root` (`ERR_PATH_OUTSIDE_ROOT`).
 
+## Supported platforms
+
+Prebuilt `.node` binaries are bundled for 6 targets with no install scripts:
+
+- macOS 11+ (`darwin-arm64`, `darwin-x64`): `@rpath` install name and ad-hoc signatures on both architectures.
+- Windows (`win32-x64`, `win32-arm64`): statically linked MSVC CRT (no external `VCRUNTIME140.dll` required),
+  compatible with standalone `node.exe` and Electron.
+- Linux (`linux-x64-gnu`, `linux-arm64-gnu`): requires `glibc >= 2.34`.
+  Linux `musl` (Alpine) is not prebuilt, and can be built from source with Cargo (`-crt-static` is configured
+  in `.cargo/config.toml`).
+
 ## Development
 
 Requires Rust (1.71+), Cargo, and Node.js 22.18+.

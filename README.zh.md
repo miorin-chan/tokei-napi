@@ -15,6 +15,16 @@
 - `parseFiles(root, relativePaths, options?)`：按相对路径增量重解析；缺失或不可识别文件归入 `removed`，
   拒绝越界路径与仓外软链接（`ERR_PATH_OUTSIDE_ROOT`）。
 
+## 支持平台
+
+包内直接附带 6 份预编译 `.node` 二进制，无需安装脚本：
+
+- macOS 11+（`darwin-arm64`、`darwin-x64`）：使用 `@rpath` install name，两架构均附带 ad-hoc 签名。
+- Windows（`win32-x64`、`win32-arm64`）：静态链接 MSVC CRT（不依赖外部 `VCRUNTIME140.dll`），
+  同时兼容独立 `node.exe` 与 Electron。
+- Linux（`linux-x64-gnu`、`linux-arm64-gnu`）：要求 `glibc >= 2.34`。
+  Linux `musl`（Alpine）暂不提供预编译产物，可通过 Cargo 从源码构建（`.cargo/config.toml` 已配置 `-crt-static`）。
+
 ## 开发
 
 需要 Rust（1.71+）、Cargo 与 Node.js 22.18+。
